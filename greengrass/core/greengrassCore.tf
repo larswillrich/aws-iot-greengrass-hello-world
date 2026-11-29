@@ -1,3 +1,12 @@
+# Network, ECS cluster and EFS are provisioned in ../../cluster and read from its state.
+data "terraform_remote_state" "cluster" {
+  backend = "local"
+
+  config = {
+    path = "../../cluster/terraform.tfstate"
+  }
+}
+
 resource "aws_ecs_task_definition" "greengrass-core-task" {
   family                = "greengrass-core-task"
   container_definitions = file("./greengrassCoreContainer.json")
@@ -10,37 +19,36 @@ resource "aws_ecs_task_definition" "greengrass-core-task" {
   volume {
     name    = "certs"
     efs_volume_configuration {
-      file_system_id = aws_efs_file_system.greengrassCoreFS.id
+      file_system_id = data.terraform_remote_state.cluster.outputs.efs_id
       root_directory = "/greengrass/certs"
     }
   }
     volume {
     name    = "logs"
     efs_volume_configuration {
-      file_system_id = aws_efs_file_system.greengrassCoreFS.id
+      file_system_id = data.terraform_remote_state.cluster.outputs.efs_id
       root_directory = "/greengrass/logs"
     }
   }
     volume {
     name    = "config"
     efs_volume_configuration {
-      file_system_id = aws_efs_file_system.greengrassCoreFS.id
+      file_system_id = data.terraform_remote_state.cluster.outputs.efs_id
       root_directory = "/greengrass/config"
     }
   }
   
-  depends_on = [aws_efs_file_system.greengrassCoreFS]
 }
 
 resource "aws_ecs_service" "greengrass-core-service" {
   name            = "greengrass-core-service"
-  cluster         = aws_ecs_cluster.iot_cluster.id
+  cluster         = data.terraform_remote_state.cluster.outputs.ecs_cluster_id
   task_definition = aws_ecs_task_definition.greengrass-core-task.arn
   launch_type     = "FARGATE"
   platform_version = "1.4.0"
   network_configuration {
     security_groups = [aws_security_group.greengrass_core_security_group.id]
-    subnets         = [aws_subnet.public.id]
+    subnets         = [data.terraform_remote_state.cluster.outputs.public_subnet_id]
   }
 }
 
@@ -51,7 +59,7 @@ resource "aws_cloudwatch_log_group" "fargate_task_definition" {
 resource "aws_security_group" "greengrass_core_security_group" {
   name        = "greengrass_core_security_group"
   description = "Allow MQQT and EFS"
-  vpc_id      = aws_vpc.main.id
+  vpc_id      = data.terraform_remote_state.cluster.outputs.aws_vpc_id
 
     ingress {
         description = "MQQT"
@@ -91,4 +99,4 @@ resource "aws_security_group" "greengrass_core_security_group" {
   tags = {
     Name = "provisioned with terraform"
   }
-}
+}

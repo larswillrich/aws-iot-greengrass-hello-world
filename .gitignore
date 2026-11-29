@@ -5,7 +5,8 @@
 *.tfstate
 *.tfstate.*
 
-# Crash log files
+# Terraform plans and crash logs
+*tfplan*
 crash.log
 
 # Ignore any .tfvars files that are generated automatically for each Terraform run. Most
@@ -25,14 +26,21 @@ override.tf.json
 #
 # !example_override.tf
 
-# Include tfplan files to ignore the plan output of command: terraform plan -out=tfplan
-# example: *tfplan*
-
 # Ignore CLI configuration files
 .terraformrc
 terraform.rc
 
-# application specific
+# Application specific: generated AWS IoT and Greengrass credentials (never commit)
 **/groupCA/*
 **/run/thing.cert.pem
 **/run/thing.private.key
+**/thing.private.key
+**/thing.cert.pem
+**/mounting/certs/*.private.key
+
+# Python
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store

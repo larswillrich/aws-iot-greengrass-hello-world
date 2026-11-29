@@ -1,56 +1,140 @@
-# aws-iot-greengrass-hello-world
+# AWS IoT Greengrass Hello World
 
-This project demonstrates how to run AWS IoT based on the different steps explained on the offical AWS documentation  [offical AWS documentation](https://docs.aws.amazon.com/greengrass/latest/developerguide/gg-gs.html).  
-  
-This project try to do the most steps in an automatic way with `terraform`, `AWS CLI` and by using `IoT Greengrass Core` as a ready-to-use Docker Image. In order to have a computation unit for IoT Greengrass Core, `AWS Fargate` and `AWS ECS` is used to have the opportunity to run the IoT Greengrass Core in a Docker Image. `AWS EFS` is used for mounting a directory with the necessary certifications, keys, configs and log directory.  
-To clearly differentiate from the AWS IoT Greengrass documentation, AWS Fargate and AWS ECS is not used in the documentation. There you need to run it locally or somewhere else.  
-  
-In this project `IoT greengrass Core` is running inside a docker container and is hosted on ECS based on fargate. Following services are used:  
-* ECS: https://aws.amazon.com/ecs/
-* Fargate: https://aws.amazon.com/fargate/
-* IoT Greengrass: https://aws.amazon.com/greengrass/
-* IoT Greengrass Core in Docker Container: https://docs.aws.amazon.com/greengrass/latest/developerguide/run-gg-in-docker-container.html
-* AWS EFS: https://aws.amazon.com/efs/
+A hands-on demo of [AWS IoT Greengrass](https://aws.amazon.com/greengrass/) (v1 API), provisioned largely with Terraform and the AWS CLI. An IoT Greengrass Core runs as a Docker container on AWS Fargate, a Greengrass Lambda publishes "hello world" messages locally, and two IoT "things" exchange messages through AWS IoT Core.
 
-# Where are the things?
+It follows the official [Greengrass getting-started guide](https://docs.aws.amazon.com/greengrass/latest/developerguide/gg-gs.html), with one deliberate difference: everything that can be automated is automated, and the Greengrass Core runs in the cloud instead of on a local machine.
 
-This project contains out of 2 things managed by an IoT Greengrass Group.
-* Thing1: /greengrass/thing1
-* Thing2: /greengrass/thing2
-  
-The `hello world` example sends a message from thing1 to thing2 periodically.  
-For now you need to run the `things` locally on your computer by using the run.sh script.  
+## What it does
 
-# Structure of the project
+* **Greengrass Core on Fargate** – the official `amazon/aws-iot-greengrass` image runs in an ECS task on Fargate. Its certificates, config and logs live on an EFS file system.
+* **Greengrass Lambda** – `lambdaInGreengrassCore` (Python 3.7, Greengrass v1) publishes `Hello world! ...` to the topic `hello/world` every five seconds.
+* **Two IoT things** – `thing1` publishes messages to `hello/world/pubsub`, `thing2` subscribes to it. Both connect to AWS IoT Core with their own certificates and the shared policy `PubSubToAnyTopic`.
+* **Jump server** – a small SSH container on Fargate, mounted to the same EFS file system, used to copy the Greengrass certificates and config into place.
 
-There are two important folders.
-* cluster
-* greengrass
+## Architecture
 
-`cluster` contains of the tf code to provision ECS, Fargate, jump server and networking.  
-`greengrass` takes care of provision things, IoT Greengrass Core and Greengrass Group.
+```
+            +------------------------- AWS (eu-west-1) -------------------------+
+            |                                                                   |
+  thing1 -->|  AWS IoT Core  <--- MQTT (TLS, 8883) ---  Greengrass Core (ECS)    |
+  thing2 -->|       ^                                     | runs lambda        |
+            |       |                                     | hello/world        |
+            |       +------- Greengrass group deployment --+                    |
+            |                                                                   |
+            |  Jump server (ECS) --- SSH ---> EFS (certs, config, logs) <--- Core|
+            +-------------------------------------------------------------------+
+```
 
-# How to run the code?
+## Repository structure
 
-**Be aware of shutting down your ressources again. This can end up in high prices, because an `public AWS endpoint` is used for `MQTT communication`. Also `jump server` and `IoT Greengrass Core` are running on a fargate based cluster as long as you don't turn them off again!**  
-  
-Following steps should provide you an understanding how to set up the infrastructure:
-1. `terraform apply` to all resources in `cluster` folder
-2. `terraform apply` in all resources in `greengrass` folder. This are core, thing1, thing2 and the policy directly in the greengrass folder.
-3. Run the commands step by step in the commands file in `greengrass/group`. 
-4. Run the `jump server ECS task` in order to have access to the jump server. 
-5. run the script `getCertsFromTerraform.sh` to get the created certificates. They will be saved in the mounting folder.
-6. Use `SCP` or another programm to transfer the mounting folder to the provisioned AWS EFS. These files will be read by IoT Greengrass Core.
-7. Run the `greengrass core ECS task` in order to boot IoT Greengrass Core.
-8. Check the `public IP Adress` of the running `greengrass Core ECS task` and copy it to `IoT Greengrass Core Device Connectivity` in the Greengras Group.
-9. Go to the `IoT Greengrass console` and Deploy the group.
-10. Check the log files by using the `jump Server` if there are no error messages. `/greengrass/gcc/var/log/system/runtime.log`
-11. Start `thing1` and `thing2` by running the scripts `run.sh` in each of these folders. For this you need to install some AWS Python libs.
-12. You should see messages sent from `thing1` to `thing2` and also messages sent to IoT from `IoT Greengrass Core`.
-12. Enjoy! Some steps needs to be more in an automatic way, but the time will come!  
+| Path | Purpose |
+| --- | --- |
+| `cluster/` | Terraform for the VPC, subnets, ECS cluster, EFS and the jump server (`jumpserver.tf`, `jumpserver.json`) |
+| `cluster/jumpserver/` | Dockerfile of the SSH jump server image |
+| `greengrass/` | Terraform for the IoT policy (`iot_policy.tf`) that all things share |
+| `greengrass/core/` | Greengrass Core: IoT thing and certificate, ECS task and service, the Lambda, the mounted config, and `getCertsFromTerraform.sh` |
+| `greengrass/core/lambda/` | Greengrass Lambda source (`greengrassHelloWorld.py`) and a packaged zip |
+| `greengrass/group/` | Greengrass group definitions (JSON) and `commands.sh`, which creates the group with the AWS CLI |
+| `greengrass/thing1/`, `greengrass/thing2/` | Terraform for each thing, plus `run.sh` and `run/` with the device scripts and `basicDiscovery.py` |
 
-# Next steps
+## Prerequisites
 
-* As a next step I want to move the `things` also to the ECS Fargate based cluster, to have a everything-out-of-the-box solution and more importantly to keep the network traffic inside AWS to save costs.  
-* Moreover you may notice, that at the time writing the code (Jun 2020), there was (is) no terraform support for `IoT Greengrass` available. As soon as this is GA, I would be more then happy to improve the automatic way of setting up the infrastructure.  
-* Extend the documentation. Currently it's complicated to setup the infrastructure. This needs to be more easy.
+* An AWS account and credentials for the AWS CLI with permissions for IoT, Greengrass, ECS, EFS, EC2 and IAM
+* [Terraform](https://developer.hashicorp.com/terraform)
+* [AWS CLI](https://aws.amazon.com/cli/) v2
+* `jq`
+* Docker (only to build the jump server image)
+* Python 3 with the [AWS IoT Device SDK for Python](https://github.com/aws/aws-iot-device-sdk-python) (`pip install AWSIoTPythonSDK`) to run the things
+
+> **Costs:** the stack keeps running and incurs charges until you destroy it. The public AWS IoT endpoint, the Fargate tasks and EFS are billed. Run `terraform destroy` when you are done.
+
+> **Region:** everything is hard-coded to `eu-west-1`. Account ID, IoT endpoint and certificate ARNs in `greengrass/group/commands.sh` and the JSON files belong to the original author and must be replaced with your own values.
+
+## Setup
+
+1. **Build and publish the jump server image** (optional but needed for steps 5–6). Use your own Docker Hub repository and put your SSH public key in the image:
+   ```sh
+   docker build --build-arg SSH_PUBLIC_KEY="$(cat ~/.ssh/id_ed25519.pub)" \
+     -t <your-dockerhub-user>/jumpssh cluster/jumpserver
+   docker push <your-dockerhub-user>/jumpssh
+   ```
+   Then update the `image` in `cluster/jumpserver.json` accordingly.
+
+2. **Provision the network, ECS cluster and EFS:**
+   ```sh
+   cd cluster && terraform init && terraform apply
+   ```
+   The other stacks read the network, cluster and EFS IDs from `cluster/terraform.tfstate`, so this step must come first.
+
+3. **Provision the IoT policy, the Greengrass Core and both things:**
+   ```sh
+   cd greengrass && terraform init && terraform apply
+   cd core && terraform init && terraform apply
+   cd ../thing1 && terraform init && terraform apply
+   cd ../thing2 && terraform init && terraform apply
+   ```
+   Each stack references the policy through the local state file `greengrass/terraform.tfstate`, so apply `greengrass/` first.
+
+4. **Create the Greengrass group.** Review and run the steps in `greengrass/group/commands.sh` one by one. They upload the Lambda version, create the device, function, core and subscription definitions and finally the group. The file is a list of commands, not a script to run unattended.
+
+5. **Start the jump server** as an ECS task (or run the ECS service from `cluster/jumpserver.tf`) and note its public IP.
+
+6. **Generate the Core certificates** from Terraform output:
+   ```sh
+   cd greengrass/core && ./getCertsFromTerraform.sh
+   ```
+   This writes `mounting/certs/core.cert.pem` and `mounting/certs/core.private.key`. The private key is **not** tracked by git.
+
+7. **Copy the certificates and config to EFS** through the jump server. The jump server mounts the EFS file system root at `/mounting`, and the Core task reads `/greengrass/certs` and `/greengrass/config` from it. Copy `mounting/certs/*` to `/mounting/greengrass/certs/` and `mounting/config/*` to `/mounting/greengrass/config/` (for example with `scp -r`).
+
+8. **Start the Greengrass Core task** (`greengrass-core-task`, see `greengrass/core/greengrassCore.tf`) and copy its public IP into the *Core device connectivity* settings of the Greengrass group.
+
+9. **Deploy the group** in the AWS IoT Greengrass console.
+
+10. **Check the logs** on the jump server at `/greengrass/gcc/var/log/system/runtime.log`. The Greengrass Core also writes to CloudWatch log group `/ecs/fargate-task-definition`.
+
+11. **Run the things** in two terminals. Each script copies its certificate and key from Terraform output into `run/`, then starts the device:
+    ```sh
+    cd greengrass/thing2 && ./run.sh   # subscriber
+    cd greengrass/thing1 && ./run.sh   # publisher
+    ```
+    `thing1` sends a JSON message `{"message": "...", "sequence": n}` every second. `thing2` prints every message it receives.
+
+The Lambda messages on `hello/world` can be seen in the AWS IoT console under *MQTT test client*.
+
+## Configuration
+
+There is no application configuration file. The values that have to be adapted are:
+
+| Where | What |
+| --- | --- |
+| `*/provider.tf` | AWS region (`eu-west-1`) |
+| `greengrass/thing1/run/device1.sh`, `greengrass/thing2/run/device2.sh` | IoT endpoint (`--endpoint`), topic and message |
+| `greengrass/group/*.json`, `greengrass/group/commands.sh` | Account ID, ARNs, Lambda name |
+| `greengrass/core/mounting/config/config.json` | Thing ARN, IoT and Greengrass endpoints |
+| `cluster/jumpserver.json` | Jump server image |
+
+No secret values are stored in the repository. Certificates and private keys are generated by Terraform and written to ignored or local-only paths (see `.gitignore`).
+
+## Security notes
+
+* The Greengrass Core and jump server security groups allow SSH, EFS and MQTT from `0.0.0.0/0`. Restrict these to your own IP range before using the setup for longer than a short demo.
+* The IoT policy `PubSubToAnyTopic` allows `iot:*` actions on all topics and `greengrass:*`. It is meant for a demo and should be narrowed for any real use.
+* The Greengrass Lambda runs on `python3.7`, which is the runtime Greengrass v1 supports.
+* Private keys that were ever committed to git are compromised. If you cloned an earlier revision of this repository, rotate the core certificate in AWS IoT.
+
+## Troubleshooting
+
+* **`thing1`/`thing2` cannot discover the core:** the Greengrass group must be deployed (step 9) and the Core's public IP must be set in the group's connectivity settings (step 8).
+* **`basicDiscovery.py` cannot find `groupCA`:** the script creates `groupCA/` on first discovery; run it from the `run/` directory (the `run.sh` scripts do this).
+* **Core does not start:** check that `mounting/certs` and `mounting/config` are on the EFS volume with the expected file names.
+
+## Next steps
+
+* Move the things into the ECS Fargate cluster as well, so that all traffic stays inside AWS.
+* Replace the remaining `aws` CLI steps with Terraform once Greengrass v1 is fully supported by the AWS provider.
+* Narrow the IAM and security group rules.
+
+## License
+
+No license file is included in this repository. All rights remain with the author unless a license is added.
