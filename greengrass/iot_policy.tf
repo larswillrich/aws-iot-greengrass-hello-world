@@ -43,5 +43,5 @@ EOF
 }
 
 output "pubsub_policy" {
-  value = "${aws_iot_policy.pubsub}"
+  value = aws_iot_policy.pubsub
 }
