@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    name: Python unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+  shell-scripts:
+    name: Shell script lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck
+        run: |
+          shellcheck \
+            greengrass/thing1/run.sh \
+            greengrass/thing2/run.sh \
+            greengrass/core/getCertsFromTerraform.sh
+
+  terraform-validate:
+    name: Terraform validate (${{ matrix.stack }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack:
+          - cluster
+          - greengrass
+          - greengrass/core
+          - greengrass/thing1
+          - greengrass/thing2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Init without backend
+        working-directory: ${{ matrix.stack }}
+        run: terraform init -backend=false -input=false
+      - name: Validate
+        working-directory: ${{ matrix.stack }}
+        run: terraform validate
+
+  jumpserver-image:
+    name: Build jump server image (no push)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate throwaway SSH key for the build check
+        run: ssh-keygen -q -t ed25519 -N "" -f "$RUNNER_TEMP/ci_key"
+      - name: Build image
+        run: |
+          docker build \
+            --build-arg SSH_PUBLIC_KEY="$(cat "$RUNNER_TEMP/ci_key.pub")" \
+            -t jumpssh-ci:test cluster/jumpserver

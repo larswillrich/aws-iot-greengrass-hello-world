@@ -1,0 +1,3 @@
+# Python dependencies to run the device scripts and the unit tests locally and in CI.
+# Lambda code (greengrass/core/lambda) targets Greengrass v1 Python 3.7 and vendors its own SDK.
+AWSIoTPythonSDK==1.6.2

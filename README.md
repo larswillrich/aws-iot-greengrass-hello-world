@@ -35,7 +35,10 @@ It follows the official [Greengrass getting-started guide](https://docs.aws.amaz
 | `greengrass/core/` | Greengrass Core: IoT thing and certificate, ECS task and service, the Lambda, the mounted config, and `getCertsFromTerraform.sh` |
 | `greengrass/core/lambda/` | Greengrass Lambda source (`greengrassHelloWorld.py`) and a packaged zip |
 | `greengrass/group/` | Greengrass group definitions (JSON) and `commands.sh`, which creates the group with the AWS CLI |
-| `greengrass/thing1/`, `greengrass/thing2/` | Terraform for each thing, plus `run.sh` and `run/` with the device scripts and `basicDiscovery.py` |
+| `greengrass/thing1/`, `greengrass/thing2/` | Terraform for each thing, plus `run.sh` and `run/` with the device scripts and `basicDiscovery.py` (identical copies) |
+| `tests/` | Unit tests for the discovery client (`test_basic_discovery.py`) |
+| `requirements-dev.txt` | Pinned Python dependency (AWS IoT Device SDK) for the things and the tests |
+| `.github/workflows/ci.yml` | GitHub Actions: unit tests, ShellCheck, Terraform validate, jump server image build |
 
 ## Prerequisites
 
@@ -44,7 +47,7 @@ It follows the official [Greengrass getting-started guide](https://docs.aws.amaz
 * [AWS CLI](https://aws.amazon.com/cli/) v2
 * `jq`
 * Docker (only to build the jump server image)
-* Python 3 with the [AWS IoT Device SDK for Python](https://github.com/aws/aws-iot-device-sdk-python) (`pip install AWSIoTPythonSDK`) to run the things
+* Python 3 with the pinned [AWS IoT Device SDK for Python](https://github.com/aws/aws-iot-device-sdk-python) to run the things and the tests: `python3 -m pip install -r requirements-dev.txt`
 
 > **Costs:** the stack keeps running and incurs charges until you destroy it. The public AWS IoT endpoint, the Fargate tasks and EFS are billed. Run `terraform destroy` when you are done.
 
@@ -98,9 +101,51 @@ It follows the official [Greengrass getting-started guide](https://docs.aws.amaz
     cd greengrass/thing2 && ./run.sh   # subscriber
     cd greengrass/thing1 && ./run.sh   # publisher
     ```
-    `thing1` sends a JSON message `{"message": "...", "sequence": n}` every second. `thing2` prints every message it receives.
+    `thing1` sends a JSON message `{"message": "...", "sequence": n}` every second. `thing2` prints every message it receives. Stop a running device with `Ctrl+C`; it disconnects cleanly.
 
 The Lambda messages on `hello/world` can be seen in the AWS IoT console under *MQTT test client*.
+
+## Discovery client options
+
+`basicDiscovery.py` (used by both things) discovers the Greengrass Core of the thing's group, connects to it and publishes and/or subscribes. Run `python3 basicDiscovery.py --help` for the full list. The device scripts use the defaults shown here.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-e, --endpoint` | required | AWS IoT custom endpoint |
+| `-r, --rootCA` | required | Root CA file |
+| `-c, --cert`, `-k, --key` | required | Certificate and private key of the thing |
+| `-n, --thingName` | `Bot` | Thing name, also used as MQTT client ID |
+| `-t, --topic` | `sdk/test/Python` | Topic to publish to and/or subscribe to |
+| `-m, --mode` | `both` | `publish`, `subscribe` or `both` |
+| `-M, --message` | `Hello World!` | Text of each published message |
+| `-i, --interval` | `1` | Seconds between published messages |
+| `-C, --count` | `0` | Number of messages to publish, `0` means until interrupted |
+| `-q, --qos` | `0` | MQTT quality of service, `0` or `1` |
+
+Invalid combinations are rejected before any network call: missing or unreadable certificate, root CA or key files, a negative interval or count, an unknown mode or QoS value.
+
+Example, publish five messages with QoS 1 from `thing1` without the run script:
+
+```sh
+cd greengrass/thing1/run
+python3 basicDiscovery.py -e <your-endpoint> -r root-ca-cert.pem -c thing.cert.pem -k thing.private.key \
+  -n thing1 -t hello/world/pubsub -m publish -M "Hello from the CLI" -C 5 -i 2 -q 1
+```
+
+## Tests and CI
+
+* **Unit tests** cover the logic of the discovery client without AWS access: argument parsing and validation, the message payload, persisting the group CA and the publish loop (with a fake MQTT client). A further test checks that the two copies of `basicDiscovery.py` are identical.
+  ```sh
+  python3 -m pip install -r requirements-dev.txt
+  python3 -m unittest discover -s tests -v
+  ```
+* **GitHub Actions** (`.github/workflows/ci.yml`) runs on pushes to `master`, on pull requests and manually:
+  * `python-tests`: installs the pinned dependencies and runs the unit tests.
+  * `shell-scripts`: ShellCheck on `thing1/run.sh`, `thing2/run.sh` and `core/getCertsFromTerraform.sh`.
+  * `terraform-validate`: `terraform init -backend=false` and `terraform validate` for the `cluster`, `greengrass`, `greengrass/core`, `greengrass/thing1` and `greengrass/thing2` stacks. No credentials are needed and no resources are created.
+  * `jumpserver-image`: builds the jump server image with a throwaway SSH key. The image is not pushed.
+
+The CI does not run `terraform plan` or `apply`, and it does not test the Lambda, since that targets the Greengrass v1 runtime (Python 3.7).
 
 ## Configuration
 
@@ -117,6 +162,8 @@ There is no application configuration file. The values that have to be adapted a
 No secret values are stored in the repository. Certificates and private keys are generated by Terraform and written to ignored or local-only paths (see `.gitignore`).
 
 ## Security notes
+
+* Never commit certificates or private keys. `.gitignore` covers the generated files, and `getCertsFromTerraform.sh` and `run.sh` write private keys with mode `600`.
 
 * The Greengrass Core and jump server security groups allow SSH, EFS and MQTT from `0.0.0.0/0`. Restrict these to your own IP range before using the setup for longer than a short demo.
 * The IoT policy `PubSubToAnyTopic` allows `iot:*` actions on all topics and `greengrass:*`. It is meant for a demo and should be narrowed for any real use.
